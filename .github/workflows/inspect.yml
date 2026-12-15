@@ -1,0 +1,56 @@
+name: Inspect page
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect calendar details
+        run: |
+          cat > inspect_page.py <<'PYEOF'
+          import re, sys, urllib.request, urllib.parse
+          url = sys.argv[1]
+          UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+          def get(u):
+              with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30) as r:
+                  return r.read().decode("utf-8", "replace")
+          out = []
+          html = get(url)
+          out.append("HTML length: %d" % len(html))
+          srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', html, re.I)
+          srcs = [urllib.parse.urljoin(url, s) for s in srcs]
+          out.append("\n== SCRIPT SRCS ==\n" + "\n".join(srcs))
+          KEY = re.compile(r'CT_AC|calendar|availability', re.I)
+          out.append("\n== INLINE SCRIPTS MENTIONING CALENDAR ==")
+          for m in re.finditer(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', html, re.I | re.S):
+              body = m.group(1)
+              if KEY.search(body):
+                  out.append("--- inline script (%d chars) ---\n%s" % (len(body), body[:8000]))
+          i = html.find('id="calendar"')
+          out.append("\n== HTML AROUND #calendar ==\n" + (html[max(0, i-500):i+3000] if i >= 0 else "not found"))
+          host = urllib.parse.urlparse(url).netloc
+          for s in srcs:
+              if urllib.parse.urlparse(s).netloc != host:
+                  continue
+              try:
+                  js = get(s)
+              except Exception as e:
+                  out.append("\n== %s == fetch error %s" % (s, e)); continue
+              hits = KEY.search(js)
+              eps = sorted(set(re.findall(r'["\'](/[A-Za-z0-9_\-./]*(?:api|ajax|json|availability|calendar)[A-Za-z0-9_\-./?=&%]*)["\']', js, re.I)))
+              out.append("\n== %s == %d chars, mentions calendar: %s\nendpoints: %s" % (s, len(js), bool(hits), eps[:30]))
+              if "CT_AC" in js:
+                  out.append("--- full source (CT_AC found) ---\n" + js[:25000])
+          open("summary.txt", "w").write("\n".join(out)[:120000])
+          print("wrote summary.txt", len("\n".join(out)))
+          PYEOF
+          python3 inspect_page.py "https://www.alaskarailroad.com/ride-a-train/availability-calendar?service_type_id=3&outbound_from_region=6002&outbound_to_region=6032&service_class=g&the_year=2027&the_month=05"
+      - name: Save result
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add summary.txt
+          git commit -m "Save summary" || echo "no changes"
+          git push
