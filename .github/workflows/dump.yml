@@ -1,0 +1,16 @@
+name: Dump page
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 akrr_monitor.py --dump page.html
+      - run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add page.html
+          git commit -m "Save page dump" || echo "no changes"
+          git push
