@@ -203,6 +203,16 @@ def fetch(url):
 
 def notify(msg, ntfy_topic=None):
     print(f"\a*** ALERT: {msg}", flush=True)
+    token = os.environ.get("TELEGRAM_TOKEN")
+    chat = os.environ.get("TELEGRAM_CHAT_ID")
+    if token and chat:
+        try:
+            api = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
+            data = urllib.parse.urlencode({"chat_id": chat, "text": "\U0001F682 " + msg}).encode()
+            urllib.request.urlopen(f"{api}/bot{token}/sendMessage", data=data, timeout=15).read()
+            print("(telegram sent)", flush=True)
+        except Exception as e:
+            print(f"(telegram failed: {e})", file=sys.stderr)
     if ntfy_topic:
         try:
             req = urllib.request.Request(
@@ -218,18 +228,33 @@ def notify(msg, ntfy_topic=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--heartbeat", action="store_true", help="send a daily check-in message and exit")
     ap.add_argument("--dump", metavar="FILE", help="save fetched HTML to FILE and exit")
     ap.add_argument("--interval", type=int, default=300, help="seconds between checks (default 300)")
     ap.add_argument("--ntfy-topic", default=os.environ.get("NTFY_TOPIC"))
     args = ap.parse_args()
 
     url = BASE + "?" + urllib.parse.urlencode(PARAMS)
+    if args.heartbeat:
+        runs = os.environ.get("RUNS", "?")
+        bad = os.environ.get("BAD", "?")
+        try:
+            res, variant, log = check_events()
+            state = res["status"] if res else "not found in data feed"
+        except Exception as e:
+            state = f"could not read the calendar ({e})"
+        label = {"sold_out": "Sold Out", "low": "OPEN (<15 seats)", "high": "OPEN (15+ seats)", "na": "N/A"}.get(state, state)
+        when = datetime.now().strftime("%b %d")
+        notify(f"Daily check-in ({when}): May {TARGET_DAY} GoldStar is {label}. "
+               f"Monitor ran {runs} checks in the last 24h ({bad} had errors or alerts).", args.ntfy_topic)
+        return
     if args.dump:
         dump_feed(args.dump)
         print(f"saved {args.dump}")
         return
 
     last = None
+    alerted = False
     while True:
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         try:
@@ -244,12 +269,18 @@ def main():
                     extra = (" (<15 left: confirm 2 are available)" if state == "low" else "")
                     notify(f"GoldStar May {TARGET_DAY} 2027 Anchorage->Seward OPEN{extra}. "
                            f"Need {PARTY_SIZE} seats. {url}", args.ntfy_topic)
+                    alerted = True
                 elif state == "unknown" and state != last:
                     print(f"    unrecognized status; classes={res['classes']!r}")
             last = state
         except Exception as e:
             print(f"[{now}] error: {e}", file=sys.stderr)
         if args.once:
+            if alerted:
+                # Non-zero exit makes the GitHub run show as "failed", and GitHub
+                # emails you about failed runs. This is the email backup alert.
+                print("SEATS OPEN - exiting with error so GitHub emails you.", flush=True)
+                sys.exit(1)
             return
         time.sleep(args.interval + random.randint(-30, 30))
 
