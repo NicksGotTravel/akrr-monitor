@@ -1,0 +1,11 @@
+name: Test alert
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send test alert
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl -sS -H "Priority: urgent" -H "Title: Alaska Railroad test" -d "Test alert from GitHub. If you see this, alerts work." "https://ntfy.sh/$NTFY_TOPIC"
